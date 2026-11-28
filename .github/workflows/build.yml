@@ -12,6 +12,34 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Find Android project
+        shell: bash
+        run: |
+          find_project() {
+            while IFS= read -r -d '' file; do
+              dir="$(dirname "$file")"
+              if [[ -f "$dir/app/build.gradle" && -f "$dir/build.gradle" && -f "$dir/app/src/main/AndroidManifest.xml" ]]; then
+                printf '%s\n' "$dir"
+                return 0
+              fi
+            done < <(find "$GITHUB_WORKSPACE" -type f -name settings.gradle -not -path '*/.git/*' -print0)
+            return 1
+          }
+          if ! PROJECT="$(find_project)"; then
+            ZIP="$(find "$GITHUB_WORKSPACE" -type f -name 'ScorePathLive_v1_1_FullScreen_OneUpload.zip' -print -quit)"
+            if [[ -n "$ZIP" ]]; then
+              mkdir -p "$GITHUB_WORKSPACE/extracted_source"
+              unzip -oq "$ZIP" -d "$GITHUB_WORKSPACE/extracted_source"
+              PROJECT="$(find_project)"
+            else
+              echo '::error::Android source missing. Upload the full source ZIP or extracted project.'
+              ls -la "$GITHUB_WORKSPACE"
+              exit 1
+            fi
+          fi
+          echo "PROJECT_DIR=$PROJECT" >> "$GITHUB_ENV"
+          echo "Found project: $PROJECT"
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -24,20 +52,18 @@ jobs:
           echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
           if [[ ! -f "$SDK/platforms/android-35/android.jar" || ! -d "$SDK/build-tools/34.0.0" ]]; then
-            MANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
-            "$MANAGER" --sdk_root="$SDK" 'platforms;android-35' 'build-tools;34.0.0'
+            "$SDK/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$SDK" 'platforms;android-35' 'build-tools;34.0.0'
           fi
-          test -f "$SDK/platforms/android-35/android.jar"
 
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
       - name: Build APK
-        run: gradle --no-daemon :app:assembleDebug
+        run: gradle -p "$PROJECT_DIR" --no-daemon :app:assembleDebug
 
       - uses: actions/upload-artifact@v4
         with:
           name: ScorePathLive-v1.1-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
